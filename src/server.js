@@ -28,7 +28,7 @@ const config = require('./config.js');
 dns.setServers(['8.8.8.8', '1.1.1.1']);
 dns.setDefaultResultOrder('ipv4first');
 
-// ---------- 业务路由（按资源拆分，挂到 /api/... 下） ----------
+// ---------- 业务路由（routes 只分发，handlers 在 controllers） ----------
 const Product = require('./models/productModel.js');
 const seedRouter = require('./routes/seedRoutes.js'); // 写入示例商品 / 用户
 const stripeRouter = require('./routes/stripeRoutes.js'); // Stripe 支付密钥
@@ -61,6 +61,14 @@ mongoose
   });
 
 const app = express();
+
+/**
+ * Render / 类似 PaaS 会在应用前面加反向代理，并带上 X-Forwarded-For。
+ * 不信任代理时，express-rate-limit 无法按真实客户端 IP 限流，会抛
+ * ERR_ERL_UNEXPECTED_X_FORWARDED_FOR。
+ * 设为 1：只信任最近一跳代理，避免客户端伪造整条 X-Forwarded-For。
+ */
+app.set('trust proxy', 1);
 
 /**
  * CORS：放行任意前端来源。

@@ -27,10 +27,13 @@ backend/
     ├── config.js        # 转发到根目录 config.js
     ├── utils.js         # 转发到根目录 utils.js
     ├── data.js          # GET /api/seed 用的示例用户和商品
-    ├── models/          # User、Product、Order、Message
-    ├── routes/          # 按资源拆分的 Express Router
+    ├── models/          # Model：User、Product、Order、Message
+    ├── controllers/     # Controller：接收 req/res，调用 Model，返回 JSON
+    ├── routes/          # 只声明 URL + 中间件 + 对应 controller
     └── util/logger.js   # Morgan 访问日志（当前未挂到 server.js）
 ```
+
+按 MVC 分层：`routes/` 只做分发（类似 Django 的 `urls.py`），`controllers/` 编排请求，`models/` 管数据和规则。本项目前后端分离，View 在 React 前端；后端 Controller 用 `res.send` / `res.json` 把数据交给前端渲染。
 
 `src/config.js` 和 `src/utils.js` 只做 `require('../...')` 转发，方便路由写成 `require('../config.js')`。注意：`.env` 里是 `MONGODB_URI`，配置对象对外字段名是 `MONGODB_URL`。
 
