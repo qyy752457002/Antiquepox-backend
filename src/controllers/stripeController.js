@@ -28,6 +28,14 @@ const createPaymentIntent = async (req, res) => {
       return res.status(404).send({ message: 'Order not found' });
     }
 
+    if (order.isCancelled) {
+      return res.status(400).send({ message: 'This order has been cancelled' });
+    }
+
+    if (order.isPaid) {
+      return res.status(400).send({ message: 'This order is already paid' });
+    }
+
     if (!config.STRIPE_SECRET_KEY) {
       return res.status(503).send({
         message:

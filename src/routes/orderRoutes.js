@@ -16,6 +16,9 @@ const {
   getOrderById,
   payOrder,
   shipOrder,
+  cancelOrder,
+  hideMyOrder,
+  hideAllMyOrders,
   deleteOrder,
 } = require('../controllers/orderController.js');
 
@@ -26,8 +29,11 @@ orderRouter.get('/', isAuth, isAdmin, listOrders);
 orderRouter.post('/', isAuth, createOrder);
 orderRouter.get('/summary', isAuth, isAdmin, getOrderSummary);
 orderRouter.get('/mine', isAuth, listMyOrders);
+orderRouter.put('/mine/hide', isAuth, hideAllMyOrders);
 orderRouter.get('/:id', isAuth, getOrderById);
 orderRouter.put('/:id/pay', isAuth, payOrder);
+orderRouter.put('/:id/cancel', isAuth, cancelOrder);
+orderRouter.put('/:id/hide', isAuth, hideMyOrder);
 orderRouter.put('/:id/shipped', isAuth, shipOrder);
 orderRouter.delete('/:id', isAuth, isAdmin, deleteOrder);
 

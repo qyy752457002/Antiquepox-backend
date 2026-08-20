@@ -49,6 +49,10 @@ const orderSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // 下单用户
     isPaid: { type: Boolean, default: false },
     paidAt: { type: Date },
+    isCancelled: { type: Boolean, default: false },
+    cancelledAt: { type: Date },
+    hiddenFromHistory: { type: Boolean, default: false },
+    hiddenFromHistoryAt: { type: Date },
     isShipped: { type: Boolean, default: false },
     shippedAt: { type: Date },
     deliveryDays: { type: String }, // 预计送达天数（管理员发货时填写）
