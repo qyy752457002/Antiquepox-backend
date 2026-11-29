@@ -9,7 +9,17 @@ const multer = require('multer');
 const { isAdmin, isAuth } = require('../utils.js');
 const { uploadImage } = require('../controllers/uploadController.js');
 
-const upload = multer();
+// 文件放内存里再转给 Cloudinary：限制 5MB、只收图片
+const upload = multer({
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (/^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
+    }
+  },
+});
 const uploadRouter = express.Router();
 
 uploadRouter.post('/', isAuth, isAdmin, upload.single('file'), uploadImage);

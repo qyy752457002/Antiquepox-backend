@@ -6,8 +6,7 @@
 
 const expressAsyncHandler = require('express-async-handler');
 const Product = require('../models/productModel.js');
-
-const PAGE_SIZE = 12;
+const { parsePagination } = require('../utils.js');
 
 /** GET /api/products  画廊页用：返回全部商品，不分页 */
 const listProducts = expressAsyncHandler(async (req, res) => {
@@ -73,15 +72,31 @@ const deleteProduct = expressAsyncHandler(async (req, res) => {
 
 /**
  * POST /api/products/:id/reviews
- * 登录用户给商品写评价。同一用户名只能评一次。
+ * 登录用户给商品写评价。同一用户只能评一次（按用户 id 判断；
+ * 以前按用户名判断，同名的两个人会互相挡住，改名后又能再评一次）。
  * 写入后重算平均分 rating 和条数 numReviews。
  */
 const createReview = expressAsyncHandler(async (req, res) => {
+  const rating = Number(req.body.rating);
+  const comment =
+    typeof req.body.comment === 'string' ? req.body.comment.trim() : '';
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).send({ message: 'Please choose a rating from 1 to 5' });
+  }
+  if (!comment) {
+    return res.status(400).send({ message: 'Please write a comment' });
+  }
+
   const productId = req.params.id;
   const product = await Product.findById(productId);
   if (product) {
     if (!product.reviews) product.reviews = [];
-    if (product.reviews.find((x) => x.name === req.user.name)) {
+    const alreadyReviewed = product.reviews.some((x) =>
+      x.user
+        ? String(x.user) === String(req.user._id)
+        : x.name === req.user.name
+    );
+    if (alreadyReviewed) {
       return res
         .status(400)
         .send({ message: 'You already submitted a review' });
@@ -89,8 +104,9 @@ const createReview = expressAsyncHandler(async (req, res) => {
 
     const review = {
       name: req.user.name,
-      rating: Number(req.body.rating),
-      comment: req.body.comment,
+      user: req.user._id,
+      rating,
+      comment,
     };
     product.reviews.push(review);
     product.numReviews = product.reviews.length;
@@ -114,14 +130,12 @@ const createReview = expressAsyncHandler(async (req, res) => {
  * 后台商品列表，带分页。skip = 每页条数 × (页码 - 1)
  */
 const listProductsAdmin = expressAsyncHandler(async (req, res) => {
-  const { query } = req;
-  const page = query.page || 1;
-  const pageSize = query.pageSize || PAGE_SIZE;
+  const { page, pageSize, skip } = parsePagination(req.query);
 
-  const products = await Product.find()
-    .skip(pageSize * (page - 1))
-    .limit(pageSize);
-  const countProducts = await Product.countDocuments();
+  const [products, countProducts] = await Promise.all([
+    Product.find().sort({ _id: 1 }).skip(skip).limit(pageSize),
+    Product.countDocuments(),
+  ]);
   res.send({
     products,
     totalProducts: countProducts,
@@ -142,19 +156,21 @@ const listProductsAdmin = expressAsyncHandler(async (req, res) => {
  */
 const searchProducts = expressAsyncHandler(async (req, res) => {
   const { query } = req;
-  const pageSize = query.pageSize || PAGE_SIZE;
-  const page = query.page || 1;
+  const { page, pageSize, skip } = parsePagination(query);
   const category = query.category || '';
   const price = query.price || '';
   const rating = query.rating || '';
   const order = query.order || '';
-  const searchQuery = query.query || '';
+  const searchQuery = typeof query.query === 'string' ? query.query.slice(0, 100) : '';
 
+  // 转义正则特殊字符：否则用户输入 "(a+)+$" 之类会让 MongoDB 回溯卡死（ReDoS），
+  // 输入 "." 或 "*" 也会得到意外结果
+  const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const queryFilter =
     searchQuery && searchQuery !== 'all'
       ? {
           name: {
-            $regex: searchQuery,
+            $regex: escapedQuery,
             $options: 'i',
           },
         }
@@ -177,9 +193,10 @@ const searchProducts = expressAsyncHandler(async (req, res) => {
           },
         }
       : {};
+  // featured：没有单独的“推荐”字段，按销量排序（卖得多的排前面），销量相同按新到旧
   const sortOrder =
     order === 'featured'
-      ? { featured: -1 }
+      ? { sold: -1, _id: -1 }
       : order === 'lowest'
         ? { price: 1 }
         : order === 'highest'
@@ -197,12 +214,10 @@ const searchProducts = expressAsyncHandler(async (req, res) => {
     ...ratingFilter,
   };
 
-  const products = await Product.find(filter)
-    .sort(sortOrder)
-    .skip(pageSize * (page - 1))
-    .limit(pageSize);
-
-  const countProducts = await Product.countDocuments(filter);
+  const [products, countProducts] = await Promise.all([
+    Product.find(filter).sort(sortOrder).skip(skip).limit(pageSize),
+    Product.countDocuments(filter),
+  ]);
   res.send({
     products,
     countProducts,

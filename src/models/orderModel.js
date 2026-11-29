@@ -35,6 +35,8 @@ const orderSchema = new mongoose.Schema(
       country: { type: String, required: true },
     },
     paymentMethod: { type: String, required: true }, // 'PayPal' 或 'Stripe'
+    // Stripe：为本订单创建的 PaymentIntent，重复点“支付”时复用，不再每次新建
+    stripePaymentIntentId: { type: String },
     // 支付网关回传的结果，付款成功后写入
     paymentResult: {
       id: String,
@@ -48,6 +50,8 @@ const orderSchema = new mongoose.Schema(
     totalPrice: { type: Number, required: true }, // 应付总额
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // 下单用户
     isPaid: { type: Boolean, default: false },
+    // 已付款但扣库存时发现商品已被别人买走：需要管理员联系买家退款
+    stockConflict: { type: Boolean, default: false },
     paidAt: { type: Date },
     isCancelled: { type: Boolean, default: false },
     cancelledAt: { type: Date },
@@ -63,6 +67,11 @@ const orderSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// 「我的订单」按用户 + 时间倒序查询
+orderSchema.index({ user: 1, createdAt: -1 });
+// 核实付款时检查同一笔付款是否已被其他订单使用
+orderSchema.index({ 'paymentResult.id': 1 }, { sparse: true });
 
 const Order = mongoose.model('Order', orderSchema);
 

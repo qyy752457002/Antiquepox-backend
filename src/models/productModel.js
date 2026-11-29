@@ -1,6 +1,5 @@
 /**
  * 商品模型 Product
- *
  * 对应 MongoDB 集合 products（mongoose 会把模型名转成小写复数）。
  * 首页、搜索、详情、后台商品管理、评价都读写这份文档。
  */
@@ -14,8 +13,10 @@ const mongoose = require('mongoose');
 const reviewSchema = new mongoose.Schema(
   {
     name: { type: String, required: true }, // 评价人显示名，一般等于当时登录用户的 name
+    // 评价人 id：按 id 判断“是否已评价过”。旧评价没有这个字段，只能按 name 兜底
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     comment: { type: String, required: true }, // 评价正文
-    rating: { type: Number, required: true }, // 1～5 星
+    rating: { type: Number, required: true, min: 1, max: 5 }, // 1～5 星
   },
   {
     timestamps: true,
@@ -95,6 +96,11 @@ productSchema.statics.clampNegativeStock = async function () {
     { $set: { countInStock: 0 } }
   );
 };
+
+// 搜索页常用的筛选 / 排序字段
+productSchema.index({ category: 1 });
+productSchema.index({ price: 1 });
+productSchema.index({ createdAt: -1 });
 
 const Product = mongoose.model('Product', productSchema);
 

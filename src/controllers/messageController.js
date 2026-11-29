@@ -4,23 +4,20 @@
  * 接收 /api/messages 的请求，调用 Message 模型，返回 JSON。
  */
 
+const mongoose = require('mongoose');
 const expressAsyncHandler = require('express-async-handler');
+const config = require('../config.js');
 const Message = require('../models/messageModel.js');
-const { transporter } = require('../utils.js');
-
-const PAGE_SIZE = 12;
+const { transporter, escapeHtml, parsePagination } = require('../utils.js');
 
 /** GET /api/messages/admin?page=  后台留言分页 */
 const listMessagesAdmin = expressAsyncHandler(async (req, res) => {
-  const { query } = req;
-  const page = query.page || 1;
-  const pageSize = query.pageSize || PAGE_SIZE;
+  const { page, pageSize, skip } = parsePagination(req.query);
 
-  const messages = await Message.find()
-    .sort({ createdAt: -1 })
-    .skip(pageSize * (page - 1))
-    .limit(pageSize);
-  const countMessages = await Message.countDocuments();
+  const [messages, countMessages] = await Promise.all([
+    Message.find().sort({ createdAt: -1 }).skip(skip).limit(pageSize),
+    Message.countDocuments(),
+  ]);
   res.send({
     messages,
     totalMessages: countMessages,
@@ -31,20 +28,11 @@ const listMessagesAdmin = expressAsyncHandler(async (req, res) => {
 
 /**
  * POST /api/messages/contact
- * 前台联系表单。字段与 Message schema 对应，未填的 replied 等走默认值。
+ * 前台联系表单（公开接口）。只接收访客能填的字段；
+ * replied / replyContent 等只能由管理员回复时写入，不能让访客伪造。
  */
 const createContactMessage = expressAsyncHandler(async (req, res) => {
-  const {
-    update_time,
-    fullName,
-    email,
-    subject,
-    message,
-    replied,
-    replyContent,
-    replyEmail,
-    replySentAt,
-  } = req.body;
+  const { update_time, fullName, email, subject, message } = req.body;
 
   const newMessage = new Message({
     update_time,
@@ -52,10 +40,6 @@ const createContactMessage = expressAsyncHandler(async (req, res) => {
     email,
     subject,
     message,
-    replied,
-    replyContent,
-    replyEmail,
-    replySentAt,
   });
 
   try {
@@ -74,80 +58,76 @@ const countMessages = expressAsyncHandler(async (req, res) => {
   res.send({ count });
 });
 
-/** GET /api/messages  兼容旧调用：返回全部留言数组 */
-const listMessages = expressAsyncHandler(async (req, res) => {
-  const foundMessages = await Message.find().sort({ createdAt: -1 });
-  res.send(foundMessages);
-});
-
-/**
- * DELETE /api/messages
- * 没有用 _id，而是用正文几个字段组合匹配后删除。
- * 前端必须把当初提交的 update_time / fullName / email / subject / message 原样传回。
- */
+/** DELETE /api/messages/:id  管理员按 _id 删除一条留言 */
 const deleteMessage = expressAsyncHandler(async (req, res) => {
-  const { update_time, fullName, email, subject, message } = req.body;
-
-  try {
-    const deletedMessage = await Message.findOneAndDelete({
-      update_time,
-      fullName,
-      email,
-      subject,
-      message,
-    });
-    if (deletedMessage) {
-      res.json({ message: 'Message deleted successfully' });
-    } else {
-      res.status(404).json({ message: 'Message not found' });
-    }
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: 'Failed to delete message', error: error.message });
+  const deletedMessage = await Message.findByIdAndDelete(req.params.id);
+  if (deletedMessage) {
+    res.json({ message: 'Message deleted successfully' });
+  } else {
+    res.status(404).json({ message: 'Message not found' });
   }
 });
 
 /**
- * POST /api/messages/reply
- * 给留言人发一封 Re: 原主题 的邮件。当前 HTML 里用的是 message 字段，replyContent 只打日志。
+ * POST /api/messages/reply  （仅管理员）
+ * body: { messageId, subject, message }
+ * 收件人从数据库里的原留言取，不信任 body 里的 email；
+ * 发送成功后把回复内容记到原留言上（replied / replyContent / replySentAt）。
  */
 const replyMessage = expressAsyncHandler(async (req, res) => {
-  const { email, subject, message, replyContent } = req.body;
+  const { messageId, subject, message } = req.body;
+
+  if (!mongoose.isValidObjectId(messageId)) {
+    res.status(400).json({ message: 'Invalid message id' });
+    return;
+  }
+  if (typeof message !== 'string' || !message.trim()) {
+    res.status(400).json({ message: 'Please write a reply before sending' });
+    return;
+  }
+
+  const original = await Message.findById(messageId);
+  if (!original) {
+    res.status(404).json({ message: 'Message not found' });
+    return;
+  }
+
+  const replySubject = String(subject || `Re: ${original.subject}`);
+  // 转义后再把换行变成 <br>，保留管理员输入的段落
+  const replyHtml = escapeHtml(message).replace(/\r?\n/g, '<br/>');
 
   try {
-    const emailContent = {
-      from: 'gabudemy.com',
-      to: email,
-      subject: `Re: ${subject}`,
+    await transporter.sendMail({
+      from: config.EMAIL_FROM,
+      to: original.email,
+      subject: replySubject,
       html: `
         <h1>Reply to Your Message</h1>
-        <p><strong>Subject:</strong> ${subject}</p>
-        <p><strong>Message Reply:</strong> ${message}</p>
+        <p><strong>Subject:</strong> ${escapeHtml(replySubject)}</p>
+        <p><strong>Message Reply:</strong><br/>${replyHtml}</p>
         <p>Thank you,</p>
         <p>antiquepox.com</p>
       `,
-    };
-
-    console.log('Reply Content:', replyContent);
-
-    const info = await transporter.sendMail(emailContent);
-    console.log('Email sent:', info);
-
-    res.json({ message: 'Reply sent successfully' });
+    });
   } catch (error) {
     console.error('Error sending reply:', error);
-    res
-      .status(500)
-      .json({ message: 'Failed to send reply', error: error.message });
+    res.status(500).json({ message: 'Failed to send reply' });
+    return;
   }
+
+  original.replied = true;
+  original.replyContent = message;
+  original.replyEmail = config.EMAIL_FROM;
+  original.replySentAt = new Date();
+  await original.save();
+
+  res.json({ message: 'Reply sent successfully' });
 });
 
 module.exports = {
   listMessagesAdmin,
   createContactMessage,
   countMessages,
-  listMessages,
   deleteMessage,
   replyMessage,
 };

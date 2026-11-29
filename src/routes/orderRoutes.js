@@ -9,7 +9,7 @@ const express = require('express');
 const { isAuth, isAdmin } = require('../utils.js');
 const {
   listOrdersAdmin,
-  listOrders,
+  checkOrderStock,
   createOrder,
   getOrderSummary,
   listMyOrders,
@@ -25,16 +25,16 @@ const {
 const orderRouter = express.Router();
 
 orderRouter.get('/admin', isAuth, isAdmin, listOrdersAdmin);
-orderRouter.get('/', isAuth, isAdmin, listOrders);
 orderRouter.post('/', isAuth, createOrder);
 orderRouter.get('/summary', isAuth, isAdmin, getOrderSummary);
 orderRouter.get('/mine', isAuth, listMyOrders);
 orderRouter.put('/mine/hide', isAuth, hideAllMyOrders);
 orderRouter.get('/:id', isAuth, getOrderById);
+orderRouter.get('/:id/stock', isAuth, checkOrderStock);
 orderRouter.put('/:id/pay', isAuth, payOrder);
 orderRouter.put('/:id/cancel', isAuth, cancelOrder);
 orderRouter.put('/:id/hide', isAuth, hideMyOrder);
-orderRouter.put('/:id/shipped', isAuth, shipOrder);
+orderRouter.put('/:id/shipped', isAuth, isAdmin, shipOrder);
 orderRouter.delete('/:id', isAuth, isAdmin, deleteOrder);
 
 module.exports = orderRouter;

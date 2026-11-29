@@ -19,23 +19,23 @@ Antiquepox 电商站的 REST API：商品目录、用户鉴权、订单与发货
 ```
 backend/
 ├── .env                 # 密钥与连接串（不要提交）
-├── config.js            # 把 process.env 映射成应用配置
-├── utils.js             # JWT、isAuth / isAdmin、邮件模板
 ├── package.json
 └── src/
-    ├── server.js        # 入口：连库、CORS、挂路由、生产静态托管
-    ├── config.js        # 转发到根目录 config.js
-    ├── utils.js         # 转发到根目录 utils.js
+    ├── server.js        # 入口：连库后再监听、helmet、CORS、挂路由、生产静态托管
+    ├── config.js        # 把 process.env 映射成应用配置（缺 JWT_SECRET 拒绝启动）
+    ├── utils.js         # JWT、isAuth / isAdmin、请求清洗、分页、HTML 转义、邮件模板
     ├── data.js          # GET /api/seed 用的示例用户和商品
     ├── models/          # Model：User、Product、Order、Message
     ├── controllers/     # Controller：接收 req/res，调用 Model，返回 JSON
     ├── routes/          # 只声明 URL + 中间件 + 对应 controller
-    └── util/logger.js   # Morgan 访问日志（当前未挂到 server.js）
+    └── services/
+        ├── payments.js  # 向 Stripe / PayPal 核实付款
+        └── stock.js     # 付款前的库存检查
 ```
 
 按 MVC 分层：`routes/` 只做分发（类似 Django 的 `urls.py`），`controllers/` 编排请求，`models/` 管数据和规则。本项目前后端分离，View 在 React 前端；后端 Controller 用 `res.send` / `res.json` 把数据交给前端渲染。
 
-`src/config.js` 和 `src/utils.js` 只做 `require('../...')` 转发，方便路由写成 `require('../config.js')`。注意：`.env` 里是 `MONGODB_URI`，配置对象对外字段名是 `MONGODB_URL`。
+注意：`.env` 里是 `MONGODB_URI`，配置对象对外字段名是 `MONGODB_URL`。
 
 ## 环境要求
 
@@ -138,7 +138,7 @@ Authorization: Bearer <jwt>
 GET http://localhost:8000/api/seed
 ```
 
-示例管理员账号见 `src/data.js`（例如 `gabudemy@gmail.com` / `Gabe1234`）。上线前务必改掉，生产环境不要暴露此接口。
+此接口默认关闭：需要在 `.env` 里设置 `ALLOW_SEED=true` 和 `SEED_USER_PASSWORD=<初始密码>` 才能调用。管理员邮箱见 `src/data.js`，密码就是 `SEED_USER_PASSWORD`。用完后删掉 `ALLOW_SEED`。
 
 启动时还会对商品做一次数据修补：空评价却带假评分的文档会清零；负数库存钳回 `0`。
 

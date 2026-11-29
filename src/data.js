@@ -2,7 +2,7 @@
  * 开发用种子数据，由 GET /api/seed 写入 MongoDB。
  *
  * data 是一个对象，里面两个数组：
- *   users    管理员账号（密码用 bcrypt.hashSync 当场哈希，库里不会存明文）
+ *   users    管理员账号（不含密码：seedController 用 .env 的 SEED_USER_PASSWORD 哈希后写入）
  *   products 示例古董商品
  *
  * image 路径形如 /images/1a.jpg，对应 frontend/public/images/。
@@ -10,27 +10,22 @@
  * 访问 /api/seed 会先清空再插入，不要在生产环境调用。
  */
 
-const bcrypt = require('bcryptjs');
-
 const data = {
-  // 三个管理员账号。登录邮箱对应 email，密码是 hashSync 里的明文
+  // 三个管理员账号。密码不写在源码里，见 seedController
   users: [
     {
       name: 'Gabe',
       email: 'gabudemy@gmail.com',
-      password: bcrypt.hashSync('Gabe1234'),
       isAdmin: true,
     },
     {
       name: 'Jack',
       email: 'jack@email.com',
-      password: bcrypt.hashSync('123456'),
       isAdmin: true,
     },
     {
       name: 'Yiyu',
       email: 'yiyuqianunitediting@gmail.com',
-      password: bcrypt.hashSync('qyy2614102'),
       isAdmin: true,
     },
   ],

@@ -20,6 +20,18 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+/**
+ * 转成 JSON（res.send(user)）时去掉密码哈希和重置 token，
+ * 这样任何接口直接返回用户文档都不会把它们泄露给前端。
+ */
+userSchema.set('toJSON', {
+  transform(_doc, ret) {
+    delete ret.password;
+    delete ret.resetToken;
+    return ret;
+  },
+});
+
 const User = mongoose.model('User', userSchema);
 
 module.exports = User;

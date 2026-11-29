@@ -10,7 +10,6 @@ const rateLimit = require('express-rate-limit');
 const { isAuth, isAdmin } = require('../utils.js');
 const {
   listUsersAdmin,
-  listUsers,
   getUserById,
   updateProfile,
   forgetPassword,
@@ -45,7 +44,6 @@ const signupLimiter = rateLimit({
 });
 
 userRouter.get('/admin', isAuth, isAdmin, listUsersAdmin);
-userRouter.get('/', isAuth, isAdmin, listUsers);
 userRouter.get('/:id', isAuth, isAdmin, getUserById);
 userRouter.put('/profile', isAuth, updateProfile);
 userRouter.post('/forget-password', resetLimiter, forgetPassword);

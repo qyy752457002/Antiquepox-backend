@@ -11,21 +11,32 @@
  */
 
 const dns = require('dns');
-const express = require('express');
 const path = require('path');
 const mongoose = require('mongoose');
+const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const multer = require('multer');
 
-// 从 src/config.js 再转到项目根目录 config.js，读取 .env 里的配置
+// 读取 .env 里的配置（缺 JWT_SECRET 会在这里直接报错退出）
 const config = require('./config.js');
+const { sanitizeRequest } = require('./utils.js');
 
 /**
- * 这台 Windows 机器上，Node 默认 DNS 解析 mongodb+srv 的 SRV 记录会报：
+ * 本地开发的 Windows 机器上，Node 默认 DNS 解析 mongodb+srv 的 SRV 记录会报：
  *   querySrv ECONNREFUSED _mongodb._tcp.xxx.mongodb.net
  * 系统用 8.8.8.8 能解析，所以在连 Atlas 之前把 Node DNS 改成公共 DNS。
+ * 只在非生产环境这样做：线上平台（Render 等）有自己的 DNS，不应被覆盖。
+ * 也可以用 USE_PUBLIC_DNS=true / false 强制开关。
  * ipv4first：优先走 IPv4，避免部分网络 IPv6 不通导致超时。
  */
-dns.setServers(['8.8.8.8', '1.1.1.1']);
+const usePublicDns =
+  process.env.USE_PUBLIC_DNS !== undefined
+    ? process.env.USE_PUBLIC_DNS === 'true'
+    : !config.isProduction;
+if (usePublicDns) {
+  dns.setServers(['8.8.8.8', '1.1.1.1']);
+}
 dns.setDefaultResultOrder('ipv4first');
 
 // ---------- 业务路由（routes 只分发，handlers 在 controllers） ----------
@@ -45,21 +56,6 @@ const messageRouter = require('./routes/messageRoutes.js'); // 联系表单 / �
  */
 mongoose.set('strictQuery', true);
 
-/**
- * 连接字符串来自 .env 的 MONGODB_URI（config 里映射为 MONGODB_URL）。
- * 连库失败不会让进程立刻退出，只会打印错误；接口随后访问数据库仍会失败。
- */
-mongoose
-  .connect(config.MONGODB_URL)
-  .then(async () => {
-    console.log('connected to db');
-    await Product.syncEmptyReviewStats();
-    await Product.clampNegativeStock();
-  })
-  .catch((err) => {
-    console.log(err.message);
-  });
-
 const app = express();
 
 /**
@@ -71,15 +67,21 @@ const app = express();
 app.set('trust proxy', 1);
 
 /**
- * CORS：放行任意前端来源。
- * origin: true 会把请求的 Origin 原样回写，这样 credentials 才能生效
- *（规范不允许 Access-Control-Allow-Origin: * 同时带凭证）。
- * credentials: true 允许浏览器带上 cookie / Authorization 头。
+ * helmet：加一组安全响应头（X-Content-Type-Options、X-Frame-Options、HSTS 等），
+ * 并去掉暴露框架信息的 X-Powered-By。
+ */
+app.use(helmet());
+
+/**
+ * CORS：只放行白名单里的前端地址（config.CORS_ORIGINS，默认 BASE_URL + localhost:3000/3001）。
+ * 鉴权用的是 Authorization 头而不是 cookie，所以不需要 credentials。
+ * 没有 Origin 头的请求（同源、curl、服务器之间调用）不受 CORS 影响，直接放行。
  */
 app.use(
   cors({
-    origin: true,
-    credentials: true,
+    origin(origin, callback) {
+      callback(null, !origin || config.CORS_ORIGINS.includes(origin));
+    },
   })
 );
 
@@ -87,6 +89,8 @@ app.use(
 app.use(express.json());
 // 解析 URL 编码表单（application/x-www-form-urlencoded）
 app.use(express.urlencoded({ extended: true }));
+// 去掉 body / query / params 里的 $ 运算符，防止 NoSQL 注入
+app.use(sanitizeRequest);
 
 /**
  * 前端 PayPal SDK 需要 Client ID。
@@ -110,7 +114,7 @@ app.use('/api/messages', messageRouter);
  * 开发环境不走这里，前端由 react-scripts 在 3000 端口单独跑。
  * __dirname 是 backend/src，所以要回退两级到项目根，再进 frontend/build。
  */
-if (process.env.NODE_ENV === 'production') {
+if (config.isProduction) {
   const frontendBuild = path.join(__dirname, '../../frontend/build');
   app.use(express.static(frontendBuild));
   // SPA 回退：未匹配的 GET 都返回 index.html，交给 React Router
@@ -136,11 +140,52 @@ app.use((err, req, res, next) => {
       message: 'This value is already in use. Please try a different one.',
     });
   }
-  res.status(500).send({ message: err.message });
+  // URL 里的 id 不是合法 ObjectId（如 /api/orders/abc）
+  if (err.name === 'CastError') {
+    return res.status(400).send({ message: 'Invalid id' });
+  }
+  // schema 校验失败（缺必填字段等）
+  if (err.name === 'ValidationError') {
+    return res.status(400).send({ message: 'Please check the information you entered and try again.' });
+  }
+  // 上传文件过大 / 类型不对
+  if (err instanceof multer.MulterError) {
+    return res.status(400).send({
+      message:
+        err.code === 'LIMIT_FILE_SIZE'
+          ? 'Image must be 5MB or smaller'
+          : 'Please upload a JPG, PNG, WebP or GIF image',
+    });
+  }
+  console.error(err);
+  // 生产环境不把内部错误信息回传给浏览器
+  res.status(500).send({
+    message: config.isProduction
+      ? 'Something went wrong on our side. Please try again.'
+      : err.message,
+  });
 });
 
-const port = config.PORT || 8000;
+/**
+ * 先连数据库，连上之后再开始监听端口。
+ * 连接字符串来自 .env 的 MONGODB_URI（config 里映射为 MONGODB_URL）。
+ * 连不上就退出进程（退出码 1），让 Render 等平台自动重启，
+ * 而不是带着一个没有数据库的服务继续接请求、每个接口都报错。
+ */
+const start = async () => {
+  try {
+    await mongoose.connect(config.MONGODB_URL);
+    console.log('connected to db');
+    await Product.syncEmptyReviewStats();
+    await Product.clampNegativeStock();
+  } catch (err) {
+    console.error('Failed to connect to MongoDB:', err.message);
+    process.exit(1);
+  }
 
-app.listen(port, () => {
-  console.log(`serve at http://localhost:${port}`);
-});
+  app.listen(config.PORT, () => {
+    console.log(`serve at http://localhost:${config.PORT}`);
+  });
+};
+
+start();

@@ -5,6 +5,7 @@
  */
 
 const express = require('express');
+const { isAuth } = require('../utils.js');
 const {
   createPaymentIntent,
   getPublishableKey,
@@ -12,7 +13,8 @@ const {
 
 const stripeRouter = express.Router();
 
-stripeRouter.get('/secret/:id', createPaymentIntent);
+// 会新建 PaymentIntent（有副作用），所以用 POST，并且必须登录
+stripeRouter.post('/secret/:id', isAuth, createPaymentIntent);
 stripeRouter.get('/key', getPublishableKey);
 
 module.exports = stripeRouter;
